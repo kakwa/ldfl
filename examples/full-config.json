@@ -15,7 +15,7 @@
     {
       "name": "temp files redirect",
       "search_pattern": ".*/temp/([^/]*)$",
-      "operation": "map",
+      "operation": "path_redir",
       "target": "/tmp/$1",
       "path_transform": "absolute",
       "extra_options": null,
@@ -24,7 +24,7 @@
     {
       "name": "inc redirect",
       "search_pattern": "(.*)/inc/(.*)",
-      "operation": "map",
+      "operation": "path_redir",
       "target": "$1/lib/$2",
       "path_transform": "absolute",
       "extra_options": null,
@@ -33,7 +33,7 @@
     {
       "name": "executable redirect",
       "search_pattern": ".*/.bin/\\([^/]*\\)$",
-      "operation": "exec_map",
+      "operation": "exec_redir",
       "target": "/opt/ldfl/bin/\\1",
       "path_transform": "absolute",
       "extra_options": null,
@@ -51,7 +51,7 @@
     {
       "name": "static file",
       "search_pattern": ".*/static.bin",
-      "operation": "static",
+      "operation": "mem_data",
       "target": "default_blob",
       "path_transform": "absolute",
       "extra_options": null,
