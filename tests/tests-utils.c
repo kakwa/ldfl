@@ -192,7 +192,7 @@ void test_empty_pathname(void) {
 void test_nonexistent_path(void) {
     const char *path = "/nonexistent/path/to/file";
     errno            = 0;
-    char       *result = ldfl_fullpath(AT_FDCWD, path);
+    char *result     = ldfl_fullpath(AT_FDCWD, path);
     // capture errno now: the CUnit assert macros below may clobber it
     int saved_errno = errno;
     CU_ASSERT_PTR_NULL(result);
@@ -203,7 +203,7 @@ void test_invalid_fd(void) {
     const char *path       = "testfile";
     int         invalid_fd = -1;
     errno                  = 0;
-    char       *result     = ldfl_fullpath(invalid_fd, path);
+    char *result           = ldfl_fullpath(invalid_fd, path);
     // capture errno now: the CUnit assert macros below may clobber it
     int saved_errno = errno;
     CU_ASSERT_PTR_NULL(result);

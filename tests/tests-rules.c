@@ -54,8 +54,8 @@ void test_noop_passthrough(void) {
     FILE *f = fopen("noop/file.txt", "r");
     CU_ASSERT_PTR_NOT_NULL_FATAL(f);
     if (f) {
-        char buf[32] = {0};
-        size_t n     = fread(buf, 1, sizeof(buf) - 1, f);
+        char   buf[32] = {0};
+        size_t n       = fread(buf, 1, sizeof(buf) - 1, f);
         CU_ASSERT_EQUAL(n, 10);
         CU_ASSERT_STRING_EQUAL(buf, "hello noop");
         fclose(f);
@@ -69,13 +69,13 @@ void test_noop_passthrough(void) {
 // LDFL_OP_DENY: every intercepted call on the path fails with EACCES.
 //
 void test_deny_open(void) {
-    errno = 0;
+    errno  = 0;
     int fd = open("denied/secret.txt", O_RDONLY);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
 
     errno = 0;
-    fd = open("denied/new.txt", O_CREAT | O_RDWR, 0644);
+    fd    = open("denied/new.txt", O_CREAT | O_RDWR, 0644);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
 
@@ -84,13 +84,13 @@ void test_deny_open(void) {
 }
 
 void test_deny_fopen(void) {
-    errno = 0;
+    errno   = 0;
     FILE *f = fopen("denied/secret.txt", "r");
     CU_ASSERT_PTR_NULL(f);
     CU_ASSERT_EQUAL(errno, EACCES);
 
     errno = 0;
-    f = fopen("denied/secret.txt", "w");
+    f     = fopen("denied/secret.txt", "w");
     CU_ASSERT_PTR_NULL(f);
     CU_ASSERT_EQUAL(errno, EACCES);
 }
@@ -168,17 +168,17 @@ void test_deny_exec(void) {
 // LDFL_OP_RO: writes fail with EROFS, reads are unaffected.
 //
 void test_ro_write_denied(void) {
-    errno = 0;
+    errno  = 0;
     int fd = open("readonly/file.txt", O_WRONLY | O_CREAT, 0644);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EROFS);
 
     errno = 0;
-    fd = open("readonly/file.txt", O_RDWR | O_CREAT, 0644);
+    fd    = open("readonly/file.txt", O_RDWR | O_CREAT, 0644);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EROFS);
 
-    errno = 0;
+    errno   = 0;
     FILE *f = fopen("readonly/file.txt", "w");
     CU_ASSERT_PTR_NULL(f);
     CU_ASSERT_EQUAL(errno, EROFS);
@@ -195,7 +195,7 @@ void test_ro_write_denied(void) {
 void test_ro_read_allowed(void) {
     // Reads on a RO path are not denied by the rule: the file does not exist,
     // so the real call fails with ENOENT (never with EROFS or EACCES).
-    errno = 0;
+    errno  = 0;
     int fd = open("readonly/ghost.txt", O_RDONLY);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, ENOENT);
@@ -205,7 +205,7 @@ void test_ro_read_allowed(void) {
     CU_ASSERT_EQUAL(stat("readonly/ghost.txt", &st), -1);
     CU_ASSERT_EQUAL(errno, ENOENT);
 
-    errno = 0;
+    errno   = 0;
     FILE *f = fopen("readonly/ghost.txt", "r");
     CU_ASSERT_PTR_NULL(f);
     CU_ASSERT_EQUAL(errno, ENOENT);
@@ -261,8 +261,8 @@ void test_mem_data(void) {
     int fd = open("memdata/blob.bin", O_RDONLY);
     CU_ASSERT_FATAL(fd >= 0);
 
-    char buf[128] = {0};
-    ssize_t n     = read(fd, buf, sizeof(buf) - 1);
+    char    buf[128] = {0};
+    ssize_t n        = read(fd, buf, sizeof(buf) - 1);
     CU_ASSERT_EQUAL(n, (ssize_t)(sizeof(ldfl_test_blob) - 1));
     CU_ASSERT_STRING_EQUAL(buf, ldfl_test_blob);
     close(fd);
@@ -274,8 +274,8 @@ void test_mem_data_fopen(void) {
     FILE *f = fopen("memdata/blob.bin", "r");
     CU_ASSERT_PTR_NOT_NULL_FATAL(f);
 
-    char buf[128] = {0};
-    size_t n      = fread(buf, 1, sizeof(buf) - 1, f);
+    char   buf[128] = {0};
+    size_t n        = fread(buf, 1, sizeof(buf) - 1, f);
     CU_ASSERT_EQUAL(n, sizeof(ldfl_test_blob) - 1);
     CU_ASSERT_STRING_EQUAL(buf, ldfl_test_blob);
     fclose(f);
@@ -400,7 +400,7 @@ static void test_creat_and_at_variants(void) {
     CU_ASSERT_EQUAL(unlink("plain_file.txt"), 0);
 
     errno = 0;
-    fd = creat("denied/creat", 0644);
+    fd    = creat("denied/creat", 0644);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
 
@@ -536,7 +536,7 @@ static void test_perm_edge_cases(void) {
 
 static void test_utimes_robust(void) {
     struct stat st;
-    int fd = open("utime_target", O_CREAT | O_WRONLY, 0644);
+    int         fd = open("utime_target", O_CREAT | O_WRONLY, 0644);
     CU_ASSERT(fd >= 0);
     if (fd >= 0)
         close(fd);
@@ -562,18 +562,18 @@ static void test_lfs64_wrappers(void) {
     struct stat st;
 
     /* DENY branches */
-    errno = 0;
+    errno  = 0;
     int fd = open64("denied/lfs_file", O_RDONLY);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
 
-    errno = 0;
+    errno   = 0;
     FILE *f = fopen64("denied/lfs_file", "r");
     CU_ASSERT_PTR_NULL(f);
     CU_ASSERT_EQUAL(errno, EACCES);
 
     errno = 0;
-    fd = openat64(AT_FDCWD, "denied/lfs_at", O_RDONLY);
+    fd    = openat64(AT_FDCWD, "denied/lfs_at", O_RDONLY);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
 
@@ -588,15 +588,15 @@ static void test_lfs64_wrappers(void) {
     /* MEM_DATA through fopen64(): the rule blob is served from memory */
     f = fopen64("memdata/lfs_blob", "r");
     CU_ASSERT_PTR_NOT_NULL_FATAL(f);
-    char buf[sizeof(ldfl_test_blob) + 8];
+    char    buf[sizeof(ldfl_test_blob) + 8];
     ssize_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    buf[n] = '\0';
+    buf[n]    = '\0';
     CU_ASSERT_STRING_EQUAL(buf, ldfl_test_blob);
     fclose(f);
 
     /* invalid stdio mode on a MEM path: fdopen() fails, the memfd is closed */
     errno = 0;
-    f = fopen64("memdata/lfs_badmode", "q");
+    f     = fopen64("memdata/lfs_badmode", "q");
     CU_ASSERT_PTR_NULL(f);
 
     /* passthrough: no rule matches, real file operations */
@@ -613,7 +613,7 @@ static void test_lfs64_wrappers(void) {
 // and the call is rejected with EINVAL.
 //
 static void test_bad_path_redir(void) {
-    errno = 0;
+    errno  = 0;
     int fd = open("badredir/file.txt", O_RDONLY);
     CU_ASSERT_EQUAL(fd, -1);
     CU_ASSERT_EQUAL(errno, EINVAL);

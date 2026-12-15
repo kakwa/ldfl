@@ -689,7 +689,7 @@ static int ldfl_memfd_open(const ldfl_rule_t *rule) {
     if (fd < 0) {
         // Fallback for platforms without memfd_create(): create an unlinked temporary file.
         char tmpl[] = "/tmp/ldfl_memfd_XXXXXX";
-        fd           = mkstemp(tmpl);
+        fd          = mkstemp(tmpl);
         if (fd == -1) {
             return -1;
         }
@@ -739,9 +739,8 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
     char *dir_mode  = strtok_r(NULL, "|", &saveptr);
     char *file_mode = strtok_r(NULL, "|", &saveptr);
     if (!usergrp) {
-        ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_WARNING,
-                            "LDFL_OP_PERM rule [%s] has malformed extra_options '%s'", rule->name,
-                            rule->extra_options);
+        ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_WARNING, "LDFL_OP_PERM rule [%s] has malformed extra_options '%s'",
+                            rule->name, rule->extra_options);
         return;
     }
 
@@ -765,8 +764,7 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
             gid = gr->gr_gid;
         } else {
             ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_WARNING,
-                                "LDFL_OP_PERM rule [%s]: unknown group '%s', keeping current group", rule->name,
-                                group);
+                                "LDFL_OP_PERM rule [%s]: unknown group '%s', keeping current group", rule->name, group);
         }
     }
 
@@ -789,8 +787,8 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
     if (uid != (uid_t)-1 || gid != (gid_t)-1) {
         if (real_chown(path, uid, gid) != 0) {
             ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_WARNING,
-                                "LDFL_OP_PERM rule [%s]: chown('%s', %d, %d) failed: %s", rule->name, path,
-                                (int)uid, (int)gid, strerror(errno));
+                                "LDFL_OP_PERM rule [%s]: chown('%s', %d, %d) failed: %s", rule->name, path, (int)uid,
+                                (int)gid, strerror(errno));
         }
     }
     if (target_mode != 0 && real_chmod(path, target_mode) != 0) {
@@ -798,8 +796,9 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
                             rule->name, path, target_mode, strerror(errno));
     }
 
-    ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_INFO, "LDFL_OP_PERM Rule [%s] applied on '%s' (owner=%d, group=%d, "
-                                                       "mode=%o)",
+    ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_INFO,
+                        "LDFL_OP_PERM Rule [%s] applied on '%s' (owner=%d, group=%d, "
+                        "mode=%o)",
                         rule->name, path, (int)uid, (int)gid, target_mode);
 }
 #endif
@@ -818,7 +817,7 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
 const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre2_match_data **match_group,
                                     const char *pathname_in, bool write_intent, char **pathname_out, int *mem_fd,
                                     ldfl_rule_action_t *action) {
-    *action      = LDFL_RULE_ACT_NONE;
+    *action       = LDFL_RULE_ACT_NONE;
     *pathname_out = NULL;
     if (mem_fd) {
         *mem_fd = -1;
@@ -847,7 +846,7 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
                 *pathname_out = calloc(sizeof(char), strlen(pathname_in) + 1);
                 stpcpy(*pathname_out, pathname_in);
             }
-            *action = LDFL_RULE_ACT_OK;
+            *action      = LDFL_RULE_ACT_OK;
             applied_rule = rule;
             ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_DEBUG, "LDFL_OP_NOOP Rule [%s] applied on '%s'", rule->name,
                                 pathname_in);
@@ -856,10 +855,9 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
         case LDFL_OP_EXEC_REDIR:
             new_pathname = ldfl_substitute_path(rules[i]->matching_regex, match_group[i], pathname_in, rule->target);
             if (!new_pathname) {
-                ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_WARNING,
-                                    "Replacement in %s path failed for rule '%s' on path '%s'",
-                                    rule->operation == LDFL_OP_EXEC_REDIR ? "executable" : "path", rule->name,
-                                    pathname_in);
+                ldfl_setting.logger(
+                    LDFL_LOG_RULE_APPLY, LOG_WARNING, "Replacement in %s path failed for rule '%s' on path '%s'",
+                    rule->operation == LDFL_OP_EXEC_REDIR ? "executable" : "path", rule->name, pathname_in);
                 if (mem_fd && *mem_fd >= 0) {
                     close(*mem_fd);
                     *mem_fd = -1;
@@ -885,8 +883,8 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
 #ifndef LDLF_UTILS_TESTING
             int fd = ldfl_memfd_open(rule);
             if (fd < 0) {
-                ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_CRIT,
-                                    "Failed to create memory file for rule '%s': %s", rule->name, strerror(errno));
+                ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_CRIT, "Failed to create memory file for rule '%s': %s",
+                                    rule->name, strerror(errno));
                 *pathname_out = NULL;
                 *action       = LDFL_RULE_ACT_FAIL;
                 return applied_rule;
@@ -923,13 +921,13 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
             break;
         }
         case LDFL_OP_DENY:
-            ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_INFO,
-                                "LDFL_OP_DENY Rule [%s] applied, denying access on '%s'", rule->name, pathname_in);
+            ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_INFO, "LDFL_OP_DENY Rule [%s] applied, denying access on '%s'",
+                                rule->name, pathname_in);
             if (mem_fd && *mem_fd >= 0) {
                 close(*mem_fd);
                 *mem_fd = -1;
             }
-            errno        = EACCES;
+            errno         = EACCES;
             *pathname_out = NULL;
             *action       = LDFL_RULE_ACT_DENY;
             return rule;
@@ -942,7 +940,7 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
                     close(*mem_fd);
                     *mem_fd = -1;
                 }
-                errno        = EROFS;
+                errno         = EROFS;
                 *pathname_out = NULL;
                 *action       = LDFL_RULE_ACT_DENY;
                 return rule;
@@ -1165,9 +1163,8 @@ char *apply_rules(const char *func_name, const char *pathname, uint64_t op_mask,
     pcre2_match_data **return_pcre_match = NULL;
     int                num_rules         = 0;
     ldfl_find_matching_rules(func_name, pathname, op_mask, &return_rules, &num_rules, &return_pcre_match);
-    const ldfl_rule_t *applied =
-        ldfl_apply_rules(return_rules, num_rules, return_pcre_match, pathname, write_intent, &reworked_path, mem_fd,
-                         action);
+    const ldfl_rule_t *applied = ldfl_apply_rules(return_rules, num_rules, return_pcre_match, pathname, write_intent,
+                                                  &reworked_path, mem_fd, action);
     for (int i = 0; i < num_rules; i++) {
         pcre2_match_data_free(return_pcre_match[i]);
     }
@@ -1231,8 +1228,8 @@ FILE *fopen(const char *restrict pathname, const char *restrict mode) {
 
     LDFL_LOG_CALL("fopen called: pathname=%s, mode=%s", pathname, mode);
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("fopen", pathname, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
@@ -1271,8 +1268,8 @@ FILE *fopen64(const char *pathname, const char *mode) {
 
     LDFL_LOG_CALL("fopen64 called: pathname=%s, mode=%s", pathname, mode);
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("fopen64", pathname, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
@@ -1314,8 +1311,8 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     LDFL_LOG_CALL("openat called: dirfd=%d, pathname=%s, flags=%d, mode=%o", dirfd, pathname, flags,
                   va_arg(args, mode_t));
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("openat", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
@@ -1354,8 +1351,8 @@ int open(const char *pathname, int flags, ... /* mode_t mode */) {
 
     LDFL_LOG_CALL("open called: pathname=%s, flags=%d, mode=%o", pathname, flags, va_arg(args, mode_t));
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("open", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
@@ -1394,8 +1391,8 @@ int open64(const char *pathname, int flags, ... /* mode_t mode */) {
 
     LDFL_LOG_CALL("open64 called: pathname=%s, flags=%d, mode=%o", pathname, flags, va_arg(args, mode_t));
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("open64", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
@@ -1435,8 +1432,8 @@ int openat64(int dirfd, const char *pathname, int flags, ... /* mode_t mode */) 
     LDFL_LOG_CALL("openat64 called: dirfd=%d, pathname=%s, flags=%d, mode=%o", dirfd, pathname, flags,
                   va_arg(args, mode_t));
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
+    ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
+    int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
     char              *reworked_path =
         apply_rules("openat64", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
@@ -1640,7 +1637,7 @@ int utimensat(int dirfd, const char *pathname, const struct timespec times[2], i
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_utimensat(dirfd, reworked_path, times, flags);
+    int ret = real_utimensat(dirfd, reworked_path, times, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_utimensat failed: dirfd=%d, pathname=%s, flags=%d, errno=%d (%s)", dirfd, pathname,
                  flags, errno, strerror(errno));
@@ -1815,7 +1812,7 @@ int execl(const char *pathname, const char *arg, ...) {
         va_end(args);
         return -1; // errno set by the rule engine
     }
-    char *original_arg  = NULL;
+    char *original_arg = NULL;
     if (reworked_path && strcmp(pathname, reworked_path) != 0) {
         original_arg = (char *)arg;
         arg          = reworked_path;
@@ -1845,7 +1842,7 @@ int execlp(const char *file, const char *arg, ...) {
         va_end(args);
         return -1; // errno set by the rule engine
     }
-    char *original_arg  = NULL;
+    char *original_arg = NULL;
     if (reworked_path && strcmp(file, reworked_path) != 0) {
         original_arg = (char *)arg;
         arg          = reworked_path;
@@ -1946,9 +1943,9 @@ int mkdir(const char *pathname, mode_t mode) {
 
     LDFL_LOG_CALL("mkdir called: pathname=%s, mode=%o", pathname, mode);
 
-    ldfl_rule_action_t action          = LDFL_RULE_ACT_NONE;
-    const ldfl_rule_t *applied_rule    = NULL;
-    char              *reworked_path   = apply_rules("mkdir", pathname, op_mask, true, &action, NULL, &applied_rule);
+    ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
+    const ldfl_rule_t *applied_rule  = NULL;
+    char              *reworked_path = apply_rules("mkdir", pathname, op_mask, true, &action, NULL, &applied_rule);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -1978,9 +1975,9 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode) {
 
     LDFL_LOG_CALL("mkdirat called: dirfd=%d, pathname=%s, mode=%o", dirfd, pathname, mode);
 
-    ldfl_rule_action_t action          = LDFL_RULE_ACT_NONE;
-    const ldfl_rule_t *applied_rule    = NULL;
-    char              *reworked_path   = apply_rules("mkdirat", pathname, op_mask, true, &action, NULL, &applied_rule);
+    ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
+    const ldfl_rule_t *applied_rule  = NULL;
+    char              *reworked_path = apply_rules("mkdirat", pathname, op_mask, true, &action, NULL, &applied_rule);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -2014,7 +2011,7 @@ int rmdir(const char *pathname) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_rmdir(reworked_path);
+    int ret = real_rmdir(reworked_path);
 
     LDFL_LOG_ERR(ret == 0, "real_rmdir failed: pathname=%s, errno=%d (%s)", reworked_path, errno, strerror(errno));
 
@@ -2033,7 +2030,7 @@ int chdir(const char *pathname) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_chdir(reworked_path);
+    int ret = real_chdir(reworked_path);
 
     LDFL_LOG_ERR(ret == 0, "real_chdir failed: pathname=%s, errno=%d (%s)", reworked_path, errno, strerror(errno));
 
@@ -2078,7 +2075,7 @@ ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_readlink(reworked_path, buf, bufsiz);
+    int ret = real_readlink(reworked_path, buf, bufsiz);
 
     LDFL_LOG_ERR(ret != -1, "real_readlink failed: pathname=%s, errno=%d (%s)", reworked_path, errno, strerror(errno));
 
@@ -2152,7 +2149,7 @@ int chmod(const char *pathname, mode_t mode) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_chmod(reworked_path, mode);
+    int ret = real_chmod(reworked_path, mode);
 
     LDFL_LOG_ERR(ret == 0, "real_chmod failed: pathname=%s, mode=%d, errno=%d (%s)", reworked_path, mode, errno,
                  strerror(errno));
@@ -2172,7 +2169,7 @@ int truncate(const char *pathname, off_t length) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_truncate(reworked_path, length);
+    int ret = real_truncate(reworked_path, length);
 
     LDFL_LOG_ERR(ret == 0, "real_truncate failed: pathname=%s, length=%ld, errno=%d (%s)", reworked_path, length, errno,
                  strerror(errno));
@@ -2192,7 +2189,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_faccessat(dirfd, reworked_path, mode, flags);
+    int ret = real_faccessat(dirfd, reworked_path, mode, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_faccessat failed: dirfd=%d, pathname=%s, mode=%d, flags=%d, errno=%d (%s)", dirfd,
                  reworked_path, mode, flags, errno, strerror(errno));
@@ -2212,7 +2209,7 @@ int stat(const char *pathname, struct stat *statbuf) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_stat(reworked_path, statbuf);
+    int ret = real_stat(reworked_path, statbuf);
 
     LDFL_LOG_ERR(ret == 0, "real_stat failed: pathname=%s, errno=%d (%s)", reworked_path, errno, strerror(errno));
 
@@ -2231,7 +2228,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_lstat(reworked_path, statbuf);
+    int ret = real_lstat(reworked_path, statbuf);
 
     LDFL_LOG_ERR(ret == 0, "real_lstat failed: pathname=%s, errno=%d (%s)", reworked_path, errno, strerror(errno));
 
@@ -2250,7 +2247,7 @@ int lchown(const char *pathname, uid_t owner, gid_t group) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_lchown(reworked_path, owner, group);
+    int ret = real_lchown(reworked_path, owner, group);
 
     LDFL_LOG_ERR(ret == 0, "real_lchown failed: pathname=%s, owner=%d, group=%d, errno=%d (%s)", reworked_path, owner,
                  group, errno, strerror(errno));
@@ -2270,7 +2267,7 @@ int chown(const char *pathname, uid_t owner, gid_t group) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_chown(reworked_path, owner, group);
+    int ret = real_chown(reworked_path, owner, group);
 
     LDFL_LOG_ERR(ret == 0, "real_chown failed: pathname=%s, owner=%d, group=%d, errno=%d (%s)", reworked_path, owner,
                  group, errno, strerror(errno));
@@ -2290,7 +2287,7 @@ int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_fchmodat(dirfd, reworked_path, mode, flags);
+    int ret = real_fchmodat(dirfd, reworked_path, mode, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_fchmodat failed: dirfd=%d, pathname=%s, mode=%d, flags=%d, errno=%d (%s)", dirfd,
                  reworked_path, mode, flags, errno, strerror(errno));
@@ -2336,7 +2333,7 @@ int mkfifo(const char *pathname, mode_t mode) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_mkfifo(reworked_path, mode);
+    int ret = real_mkfifo(reworked_path, mode);
 
     LDFL_LOG_ERR(ret == 0, "real_mkfifo failed: pathname=%s, mode=%d, errno=%d (%s)", reworked_path, mode, errno,
                  strerror(errno));
@@ -2356,7 +2353,7 @@ int mkfifoat(int dirfd, const char *pathname, mode_t mode) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_mkfifoat(dirfd, reworked_path, mode);
+    int ret = real_mkfifoat(dirfd, reworked_path, mode);
 
     LDFL_LOG_ERR(ret == 0, "real_mkfifoat failed: dirfd=%d, pathname=%s, mode=%d, errno=%d (%s)", dirfd, reworked_path,
                  mode, errno, strerror(errno));
@@ -2376,7 +2373,7 @@ int mknodat(int dirfd, const char *pathname, mode_t mode, dev_t dev) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_mknodat(dirfd, reworked_path, mode, dev);
+    int ret = real_mknodat(dirfd, reworked_path, mode, dev);
 
     LDFL_LOG_ERR(ret == 0, "real_mknodat failed: dirfd=%d, pathname=%s, mode=%d, dev=%ld, errno=%d (%s)", dirfd,
                  reworked_path, mode, dev, errno, strerror(errno));
@@ -2396,7 +2393,7 @@ int mknod(const char *pathname, mode_t mode, dev_t dev) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_mknod(reworked_path, mode, dev);
+    int ret = real_mknod(reworked_path, mode, dev);
 
     LDFL_LOG_ERR(ret == 0, "real_mknod failed: pathname=%s, mode=%d, dev=%ld, errno=%d (%s)", reworked_path, mode, dev,
                  errno, strerror(errno));
@@ -2416,7 +2413,7 @@ int statx(int dirfd, const char *restrict pathname, int flags, unsigned int mask
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int   ret           = real_statx(dirfd, reworked_path, flags, mask, statxbuf);
+    int ret = real_statx(dirfd, reworked_path, flags, mask, statxbuf);
 
     LDFL_LOG_ERR(ret == 0, "real_statx failed: dirfd=%d, pathname=%s, flags=%d, mask=%d, errno=%d (%s)", dirfd,
                  reworked_path, flags, mask, errno, strerror(errno));
@@ -2432,9 +2429,9 @@ int creat(const char *pathname, mode_t mode) {
 
     LDFL_LOG_CALL("creat called: pathname=%s, mode=%o", pathname, mode);
 
-    ldfl_rule_action_t action      = LDFL_RULE_ACT_NONE;
-    int                mem_fd      = -1;
-    const ldfl_rule_t *applied_rule = NULL;
+    ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
+    int                mem_fd        = -1;
+    const ldfl_rule_t *applied_rule  = NULL;
     char              *reworked_path = apply_rules("creat", pathname, op_mask, true, &action, &mem_fd, &applied_rule);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);

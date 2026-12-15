@@ -100,7 +100,7 @@ void test_execve_deny(void) {
     char *argv[] = {"/bin/echo", NULL};
     char *envp[] = {NULL};
     errno        = 0;
-    int   ret    = execve("/bin/echo", argv, envp);
+    int ret      = execve("/bin/echo", argv, envp);
     CU_ASSERT_EQUAL(ret, -1);
     CU_ASSERT_EQUAL(errno, EACCES);
     CU_ASSERT_EQUAL(mocked_exec_calls, 0);

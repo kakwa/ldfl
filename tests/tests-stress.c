@@ -18,7 +18,7 @@
 
 #include "ldfl.c" // Include the library source: the rule engine and the libc wrappers under test.
 
-#define STRESS_THREADS   8
+#define STRESS_THREADS 8
 #define STRESS_ITERATIONS 250
 
 // Test fixture setup and teardown
@@ -88,7 +88,7 @@ static int stress_worker_cycle(const char *workdir, int iteration, long *errors)
 
     // 5. DENY rule: every access fails with EACCES.
     errno = 0;
-    fd = open("denied/secret.txt", O_RDONLY);
+    fd    = open("denied/secret.txt", O_RDONLY);
     if (fd != -1 || errno != EACCES) {
         (*errors)++;
         if (fd >= 0)
@@ -97,7 +97,7 @@ static int stress_worker_cycle(const char *workdir, int iteration, long *errors)
 
     // 6. RO rule: writes fail with EROFS.
     errno = 0;
-    fd = open("readonly/file.txt", O_WRONLY | O_CREAT, 0644);
+    fd    = open("readonly/file.txt", O_WRONLY | O_CREAT, 0644);
     if (fd != -1 || errno != EROFS) {
         (*errors)++;
         if (fd >= 0)
@@ -166,7 +166,7 @@ static void *stress_thread(void *arg) {
 void test_stress_threads(void) {
     CU_ASSERT_EQUAL(mkdir("stress", 0755), 0);
 
-    pthread_t      threads[STRESS_THREADS];
+    pthread_t           threads[STRESS_THREADS];
     stress_thread_arg_t args[STRESS_THREADS];
 
     for (int i = 0; i < STRESS_THREADS; i++) {
