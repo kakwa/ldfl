@@ -284,19 +284,27 @@ void ldfl_syslog_logger(uint64_t mask, int priority, const char *fmt, ...) {
     // Convert the mask into log category string
     const char *category_str = ldfl_log_category_to_string((ldfl_log_category_t)mask);
 
-    // Allocate a buffer to build the log message
+    // Build the message with vsnprintf (no stdio locks — safe in forked/locked contexts)
+    char  prefix[64];
+    int   prefix_len = snprintf(prefix, sizeof(prefix), "LDFL_%s: ", category_str);
+    if (prefix_len < 0)
+        return;
+
     va_list args;
     va_start(args, fmt);
-
-    FILE  *stream;
-    char  *log_message;
-    size_t len;
-    stream = open_memstream(&log_message, &len);
-    fprintf(stream, "LDFL_%s: ", category_str);
-    vfprintf(stream, fmt, args);
+    char msgbuf[4096];
+    int  msg_len = vsnprintf(msgbuf, sizeof(msgbuf), fmt, args);
     va_end(args);
-    fflush(stream);
-    fclose(stream);
+    if (msg_len < 0)
+        return;
+
+    // Combine prefix + message into a single buffer
+    size_t total = (size_t)prefix_len + (size_t)msg_len + 1;
+    char  *log_message = malloc(total);
+    if (!log_message)
+        return;
+    memcpy(log_message, prefix, (size_t)prefix_len);
+    memcpy(log_message + prefix_len, msgbuf, (size_t)msg_len + 1);
 
     // Open the syslog
     openlog(NULL, LOG_PID, LOG_USER);
@@ -489,8 +497,8 @@ void ldfl_regex_free() {
 }
 
 // search the rules which could apply for a given path
-bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t op_mask, compiled_rule_t ***return_rules,
-                              int *num_rules, pcre2_match_data ***return_pcre_match) {
+bool ldfl_find_matching_rules(const char *call, const char *pathname, const char *abs_pathname, uint64_t op_mask,
+                              compiled_rule_t ***return_rules, int *num_rules, pcre2_match_data ***return_pcre_match) {
     if (pathname == NULL) {
         return false;
     }
@@ -505,6 +513,8 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t o
     for (int i = 0; i < ldfl_rule_count; i++) {
         compiled_rule_t *rule      = &ldfl_compiled_rules[i];
         uint64_t         operation = rule->rule->operation;
+        const char      *match_path =
+            (rule->rule->path_transform == LDFL_PATH_ABS && abs_pathname != NULL) ? abs_pathname : pathname;
 
         int index = ldfl_op_index(operation);
         if (latest_match[index]) {
@@ -513,7 +523,7 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t o
                                 "operation: '%s'] already matched "
                                 "for call[fn: '%s', path: '%s']",
                                 ldfl_rule[i].name, ldfl_operation_to_string(operation), latest_rules[index]->rule->name,
-                                ldfl_operation_to_string(latest_rules[index]->rule->operation), call, pathname);
+                                ldfl_operation_to_string(latest_rules[index]->rule->operation), call, match_path);
             continue;
         }
 
@@ -522,18 +532,18 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t o
             ldfl_setting.logger(
                 LDFL_LOG_RULE_SEARCH, LOG_DEBUG,
                 "rule[name: '%s', operation: '%s']', irrelevant operation for call[fn: '%s', path: '%s']",
-                ldfl_rule[i].name, ldfl_operation_to_string(operation), call, pathname);
+                ldfl_rule[i].name, ldfl_operation_to_string(operation), call, match_path);
             continue;
         }
 
         pcre2_match_data *match_data = pcre2_match_data_create_from_pattern(rule->matching_regex, NULL);
-        int rc = pcre2_match(rule->matching_regex, (PCRE2_SPTR)pathname, strlen(pathname), 0, 0, match_data, NULL);
+        int rc = pcre2_match(rule->matching_regex, (PCRE2_SPTR)match_path, strlen(match_path), 0, 0, match_data, NULL);
 
         // not matching
         if (rc <= 0) {
             ldfl_setting.logger(LDFL_LOG_RULE_SEARCH, LOG_DEBUG,
                                 "rule[name: '%s', operation: '%s']' not matching call[fn: '%s', path: '%s']",
-                                ldfl_rule[i].name, ldfl_operation_to_string(operation), call, pathname);
+                                ldfl_rule[i].name, ldfl_operation_to_string(operation), call, match_path);
             pcre2_match_data_free(match_data);
             continue;
         }
@@ -547,7 +557,7 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t o
 
         ldfl_setting.logger(LDFL_LOG_RULE_FOUND, LOG_INFO,
                             "rule[name: '%s', operation: '%s']' selected for call[fn: '%s', path: '%s']",
-                            ldfl_rule[i].name, ldfl_operation_to_string(operation), call, pathname);
+                            ldfl_rule[i].name, ldfl_operation_to_string(operation), call, match_path);
 
         // If the operation is "final" or if the mask doesn't allow any meaningfull operation
         // Stop
@@ -573,6 +583,72 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, uint64_t o
     return (count > 0);
 }
 
+// Forward decl: used by ldfl_dirfd_path() before wrapper pointers are defined.
+extern ssize_t (*real_readlink)(const char *restrict pathname, char *restrict buf, size_t bufsiz);
+
+// Resolve a dirfd to a directory path. Returns an allocated string or NULL.
+static char *ldfl_dirfd_path(int dirfd) {
+    char dir_path[PATH_MAX];
+
+    if (dirfd == AT_FDCWD) {
+        if (getcwd(dir_path, sizeof(dir_path)) == NULL) {
+            return NULL;
+        }
+        return strdup(dir_path);
+    }
+
+#if defined(__APPLE__)
+    char fd_path[PATH_MAX];
+    snprintf(fd_path, sizeof(fd_path), "/dev/fd/%d", dirfd);
+    ssize_t len = readlink(fd_path, dir_path, sizeof(dir_path) - 1);
+    if (len == -1) {
+        return NULL;
+    }
+    dir_path[len] = '\0';
+    return strdup(dir_path);
+#else
+    char fd_path[PATH_MAX];
+    sprintf(fd_path, "/proc/self/fd/%d", dirfd);
+    // Use the real readlink to avoid re-entering rule evaluation (and to work even
+    // when /proc is denied by rules).
+    ssize_t len = real_readlink ? real_readlink(fd_path, dir_path, sizeof(dir_path) - 1)
+                                : readlink(fd_path, dir_path, sizeof(dir_path) - 1);
+    if (len == -1) {
+        return NULL;
+    }
+    dir_path[len] = '\0';
+    return strdup(dir_path);
+#endif
+}
+
+// Lexically absolutize a pathname relative to dirfd (no realpath/symlink resolution).
+// This works even when the target does not exist, which is required for matching
+// creation/unlink operations. Returns an allocated string or NULL.
+static char *ldfl_abspath(int dirfd, const char *pathname) {
+    if (!pathname) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if (pathname[0] == '/') {
+        return strdup(pathname);
+    }
+
+    char *dir_path = ldfl_dirfd_path(dirfd);
+    if (!dir_path) {
+        return NULL;
+    }
+
+    size_t needed = strlen(dir_path) + 1 + strlen(pathname) + 1;
+    char  *combined = malloc(needed);
+    if (!combined) {
+        free(dir_path);
+        return NULL;
+    }
+    snprintf(combined, needed, "%s/%s", dir_path, pathname);
+    free(dir_path);
+    return combined;
+}
+
 // Convert to absolute path
 char *ldfl_fullpath(int dirfd, const char *pathname) {
     char *resolved_path = NULL;
@@ -586,54 +662,19 @@ char *ldfl_fullpath(int dirfd, const char *pathname) {
         // Absolute path
         resolved_path = realpath(pathname, NULL);
     } else {
-        char dir_path[PATH_MAX];
-
-        if (dirfd == AT_FDCWD) {
-            // Use current working directory
-            if (getcwd(dir_path, sizeof(dir_path)) == NULL) {
-                int saved_errno = errno;
-                perror("getcwd");
-                errno = saved_errno; // perror must not clobber the errno we propagate
-                return NULL;
-            }
-        } else {
-#if defined(__APPLE__)
-            // macOS: Use fstatat to resolve the directory
-            struct stat dir_stat;
-            if (fstatat(dirfd, "", &dir_stat, AT_EMPTY_PATH) == -1) {
-                int saved_errno = errno;
-                perror("fstatat");
-                errno = saved_errno;
-                return NULL;
-            }
-            if (realpath("/proc/self/fd", dir_path) == NULL) {
-                return NULL;
-            }
-
-#else
-            // Linux: Resolve the directory from the file descriptor using /proc/self/fd
-            char fd_path[PATH_MAX];
-            sprintf(fd_path, "/proc/self/fd/%d", dirfd);
-            ssize_t len = readlink(fd_path, dir_path, sizeof(dir_path) - 1);
-            if (len == -1) {
-                int saved_errno = errno;
-                perror("readlink");
-                errno = saved_errno;
-                return NULL;
-            }
-            dir_path[len] = '\0'; // Null-terminate the path
-#endif
-        }
-
-        // Combine dir_path and pathname
-        char *combined_path = calloc(PATH_MAX, sizeof(char));
-        if (snprintf(combined_path, PATH_MAX, "%s/%s", dir_path, pathname) >= sizeof(combined_path)) {
-            errno = ENAMETOOLONG;
-            free(combined_path);
+        char *combined_path = ldfl_abspath(dirfd, pathname);
+        if (!combined_path) {
             return NULL;
         }
 
         resolved_path = realpath(combined_path, NULL);
+        if (!resolved_path) {
+            // Fall back to the lexical absolute path when the target does not exist yet.
+            int saved_errno = errno;
+            (void)saved_errno;
+            resolved_path = combined_path;
+            combined_path = NULL;
+        }
         free(combined_path);
     }
 
@@ -655,7 +696,8 @@ static char *ldfl_substitute_path(pcre2_code *regex, pcre2_match_data *match_dat
     }
 
     PCRE2_SIZE replacement_len = PATH_MAX;
-    int        rc = pcre2_substitute(regex, (PCRE2_SPTR)pathname, PCRE2_ZERO_TERMINATED, 0, PCRE2_SUBSTITUTE_GLOBAL,
+    int        rc = pcre2_substitute(regex, (PCRE2_SPTR)pathname, PCRE2_ZERO_TERMINATED, 0,
+                                     PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_UNSET_EMPTY | PCRE2_SUBSTITUTE_EXTENDED,
                                      match_data, NULL, (PCRE2_SPTR)target, PCRE2_ZERO_TERMINATED, (PCRE2_UCHAR *)new_pathname,
                                      &replacement_len);
 
@@ -815,8 +857,8 @@ static void ldfl_apply_perm(const ldfl_rule_t *rule, const char *path) {
 //
 // Returns the last applied rule (valid for the process lifetime) or NULL when no rule applied.
 const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre2_match_data **match_group,
-                                    const char *pathname_in, bool write_intent, char **pathname_out, int *mem_fd,
-                                    ldfl_rule_action_t *action) {
+                                    const char *pathname_in, const char *abs_pathname, bool write_intent,
+                                    char **pathname_out, int *mem_fd, ldfl_rule_action_t *action) {
     *action       = LDFL_RULE_ACT_NONE;
     *pathname_out = NULL;
     if (mem_fd) {
@@ -840,6 +882,8 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
     char              *new_pathname;
     for (int i = 0; i < num_rules; i++) {
         const ldfl_rule_t *rule = rules[i]->rule;
+        const char *match_path =
+            (rule->path_transform == LDFL_PATH_ABS && abs_pathname != NULL) ? abs_pathname : pathname_in;
         switch (rule->operation) {
         case LDFL_OP_NOOP:
             if (*pathname_out == NULL) {
@@ -849,15 +893,15 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
             *action      = LDFL_RULE_ACT_OK;
             applied_rule = rule;
             ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_DEBUG, "LDFL_OP_NOOP Rule [%s] applied on '%s'", rule->name,
-                                pathname_in);
+                                match_path);
             break;
         case LDFL_OP_PATH_REDIR:
         case LDFL_OP_EXEC_REDIR:
-            new_pathname = ldfl_substitute_path(rules[i]->matching_regex, match_group[i], pathname_in, rule->target);
+            new_pathname = ldfl_substitute_path(rules[i]->matching_regex, match_group[i], match_path, rule->target);
             if (!new_pathname) {
                 ldfl_setting.logger(
                     LDFL_LOG_RULE_APPLY, LOG_WARNING, "Replacement in %s path failed for rule '%s' on path '%s'",
-                    rule->operation == LDFL_OP_EXEC_REDIR ? "executable" : "path", rule->name, pathname_in);
+                    rule->operation == LDFL_OP_EXEC_REDIR ? "executable" : "path", rule->name, match_path);
                 if (mem_fd && *mem_fd >= 0) {
                     close(*mem_fd);
                     *mem_fd = -1;
@@ -876,7 +920,7 @@ const ldfl_rule_t *ldfl_apply_rules(compiled_rule_t **rules, int num_rules, pcre
             ldfl_setting.logger(LDFL_LOG_RULE_APPLY, LOG_DEBUG,
                                 "LDFL_OP_%s Rule [%s] applied, path '%s' rewritten to '%s'",
                                 rule->operation == LDFL_OP_EXEC_REDIR ? "EXEC_REDIR" : "PATH_REDIR", rule->name,
-                                pathname_in, *pathname_out);
+                                match_path, *pathname_out);
             break;
         case LDFL_OP_MEM_OPEN:
         case LDFL_OP_MEM_DATA: {
@@ -1156,14 +1200,14 @@ static void __attribute__((constructor(101))) ldfl_init() {
 
 #define LDFL_LOG_CALL(...) ldfl_setting.logger(LDFL_LOG_FN_CALL, LOG_DEBUG, ##__VA_ARGS__)
 
-char *apply_rules(const char *func_name, const char *pathname, uint64_t op_mask, bool write_intent,
+char *apply_rules(const char *func_name, const char *pathname, const char *abs_pathname, uint64_t op_mask, bool write_intent,
                   ldfl_rule_action_t *action, int *mem_fd, const ldfl_rule_t **applied_rule) {
     char              *reworked_path     = NULL;
     compiled_rule_t  **return_rules      = NULL;
     pcre2_match_data **return_pcre_match = NULL;
     int                num_rules         = 0;
-    ldfl_find_matching_rules(func_name, pathname, op_mask, &return_rules, &num_rules, &return_pcre_match);
-    const ldfl_rule_t *applied = ldfl_apply_rules(return_rules, num_rules, return_pcre_match, pathname, write_intent,
+    ldfl_find_matching_rules(func_name, pathname, abs_pathname, op_mask, &return_rules, &num_rules, &return_pcre_match);
+    const ldfl_rule_t *applied = ldfl_apply_rules(return_rules, num_rules, return_pcre_match, pathname, abs_pathname, write_intent,
                                                   &reworked_path, mem_fd, action);
     for (int i = 0; i < num_rules; i++) {
         pcre2_match_data_free(return_pcre_match[i]);
@@ -1194,7 +1238,26 @@ static bool ldfl_mode_write_intent(const char *mode) {
 // Returns the reworked pathname (caller must free()) or NULL when the call must fail (errno is set).
 static char *apply_rules_fdless(const char *func_name, const char *pathname, uint64_t op_mask, bool write_intent) {
     ldfl_rule_action_t action = LDFL_RULE_ACT_NONE;
-    char              *path   = apply_rules(func_name, pathname, op_mask, write_intent, &action, NULL, NULL);
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
+    char              *path   = apply_rules(func_name, pathname, match_abs, op_mask, write_intent, &action, NULL, NULL);
+    free(abs_path);
+    if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
+        int saved_errno = errno;
+        free(path);
+        errno = saved_errno != 0 ? saved_errno : EACCES;
+        return NULL;
+    }
+    return path;
+}
+
+// Same as apply_rules_fdless but resolves the pathname relative to dirfd first (for *at() calls).
+static char *apply_rules_fdless_at(const char *func_name, int dirfd, const char *pathname, uint64_t op_mask, bool write_intent) {
+    ldfl_rule_action_t action = LDFL_RULE_ACT_NONE;
+    char              *abs_path = ldfl_abspath(dirfd, pathname);
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
+    char              *path   = apply_rules(func_name, pathname, match_abs, op_mask, write_intent, &action, NULL, NULL);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         int saved_errno = errno;
         free(path);
@@ -1231,8 +1294,11 @@ FILE *fopen(const char *restrict pathname, const char *restrict mode) {
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("fopen", pathname, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
+        apply_rules("fopen", pathname, match_abs, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -1271,8 +1337,11 @@ FILE *fopen64(const char *pathname, const char *mode) {
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("fopen64", pathname, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
+        apply_rules("fopen64", pathname, match_abs, op_mask, ldfl_mode_write_intent(mode), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -1314,8 +1383,11 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = ldfl_abspath(dirfd, pathname);
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("openat", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+        apply_rules("openat", pathname, match_abs, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     va_end(args);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
@@ -1354,8 +1426,11 @@ int open(const char *pathname, int flags, ... /* mode_t mode */) {
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("open", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+        apply_rules("open", pathname, match_abs, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     va_end(args);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
@@ -1394,8 +1469,11 @@ int open64(const char *pathname, int flags, ... /* mode_t mode */) {
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("open64", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+        apply_rules("open64", pathname, match_abs, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     va_end(args);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
@@ -1435,8 +1513,11 @@ int openat64(int dirfd, const char *pathname, int flags, ... /* mode_t mode */) 
     ldfl_rule_action_t action       = LDFL_RULE_ACT_NONE;
     int                mem_fd       = -1;
     const ldfl_rule_t *applied_rule = NULL;
+    char              *abs_path = ldfl_abspath(dirfd, pathname);
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
     char              *reworked_path =
-        apply_rules("openat64", pathname, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+        apply_rules("openat64", pathname, match_abs, op_mask, ldfl_flags_write_intent(flags), &action, &mem_fd, &applied_rule);
+    free(abs_path);
     va_end(args);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
@@ -1497,16 +1578,18 @@ int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpa
     LDFL_LOG_CALL("renameat2 called: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s, flags=%u", olddirfd, oldpath,
                   newdirfd, newpath, flags);
 
-    char *reworked_oldpath = apply_rules_fdless("renameat2", oldpath, op_mask, true);
+    char *reworked_oldpath = apply_rules_fdless_at("renameat2", olddirfd, oldpath, op_mask, true);
     if (reworked_oldpath == NULL) {
         return -1; // errno set by the rule engine
     }
-    char *reworked_newpath = apply_rules_fdless("renameat2", newpath, op_mask, true);
+    char *reworked_newpath = apply_rules_fdless_at("renameat2", newdirfd, newpath, op_mask, true);
     if (reworked_newpath == NULL) {
         free(reworked_oldpath);
         return -1;
     }
-    int ret = real_renameat2(olddirfd, reworked_oldpath, newdirfd, reworked_newpath, flags);
+    int call_olddirfd = (reworked_oldpath[0] == '/') ? AT_FDCWD : olddirfd;
+    int call_newdirfd = (reworked_newpath[0] == '/') ? AT_FDCWD : newdirfd;
+    int ret = real_renameat2(call_olddirfd, reworked_oldpath, call_newdirfd, reworked_newpath, flags);
 
     LDFL_LOG_ERR(ret,
                  "real_renameat2 failed: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s, flags=%d, "
@@ -1526,16 +1609,18 @@ int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpat
     LDFL_LOG_CALL("renameat called: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s", olddirfd, oldpath, newdirfd,
                   newpath);
 
-    char *reworked_oldpath = apply_rules_fdless("renameat", oldpath, op_mask, true);
+    char *reworked_oldpath = apply_rules_fdless_at("renameat", olddirfd, oldpath, op_mask, true);
     if (reworked_oldpath == NULL) {
         return -1; // errno set by the rule engine
     }
-    char *reworked_newpath = apply_rules_fdless("renameat", newpath, op_mask, true);
+    char *reworked_newpath = apply_rules_fdless_at("renameat", newdirfd, newpath, op_mask, true);
     if (reworked_newpath == NULL) {
         free(reworked_oldpath);
         return -1;
     }
-    int ret = real_renameat(olddirfd, reworked_oldpath, newdirfd, reworked_newpath);
+    int call_olddirfd = (reworked_oldpath[0] == '/') ? AT_FDCWD : olddirfd;
+    int call_newdirfd = (reworked_newpath[0] == '/') ? AT_FDCWD : newdirfd;
+    int ret = real_renameat(call_olddirfd, reworked_oldpath, call_newdirfd, reworked_newpath);
 
     LDFL_LOG_ERR(ret, "real_renameat failed: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s, errno=%d (%s)", olddirfd,
                  reworked_oldpath, newdirfd, reworked_newpath, errno, strerror(errno));
@@ -1571,11 +1656,14 @@ int unlinkat(int dirfd, const char *pathname, int flags) {
 
     LDFL_LOG_CALL("unlinkat called: dirfd=%d, pathname=%s, flags=%d", dirfd, pathname, flags);
 
-    char *reworked_path = apply_rules_fdless("unlinkat", pathname, op_mask, true);
+    char *reworked_path = apply_rules_fdless_at("unlinkat", dirfd, pathname, op_mask, true);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_unlinkat(dirfd, reworked_path, flags);
+    // When rules matched against the resolved absolute path, the reworked path is
+    // absolute: use AT_FDCWD to avoid double-resolving against dirfd.
+    int call_dirfd = (reworked_path[0] == '/') ? AT_FDCWD : dirfd;
+    int ret = real_unlinkat(call_dirfd, reworked_path, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_unlinkat failed: dirfd=%d, pathname=%s, flags=%d, errno=%d (%s)", dirfd, reworked_path,
                  flags, errno, strerror(errno));
@@ -1633,11 +1721,11 @@ int utimensat(int dirfd, const char *pathname, const struct timespec times[2], i
     LDFL_LOG_CALL("utimensat called: dirfd=%d, pathname=%s, times=[%ld, %ld], flags=%d", dirfd, pathname,
                   (times == NULL) ? 0 : times[0].tv_sec, (times == NULL) ? 0 : times[1].tv_sec, flags);
 
-    char *reworked_path = apply_rules_fdless("utimensat", pathname, op_mask, true);
+    char *reworked_path = apply_rules_fdless_at("utimensat", dirfd, pathname, op_mask, true);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_utimensat(dirfd, reworked_path, times, flags);
+    int ret = real_utimensat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, times, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_utimensat failed: dirfd=%d, pathname=%s, flags=%d, errno=%d (%s)", dirfd, pathname,
                  flags, errno, strerror(errno));
@@ -1673,11 +1761,11 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
 
     LDFL_LOG_CALL("fstatat called: dirfd=%d, pathname=%s, flags=%d", dirfd, pathname, flags);
 
-    char *reworked_path = apply_rules_fdless("fstatat", pathname, op_mask, false);
+    char *reworked_path = apply_rules_fdless_at("fstatat", dirfd, pathname, op_mask, false);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_fstatat(dirfd, reworked_path, statbuf, flags);
+    int ret = real_fstatat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, statbuf, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_fstatat failed: dirfd=%d, pathname=%s, flags=%d, errno=%d (%s)", dirfd, pathname,
                  flags, errno, strerror(errno));
@@ -1753,11 +1841,11 @@ int __fxstatat(int version, int dirfd, const char *pathname, struct stat *statbu
 
     LDFL_LOG_CALL("__fxstatat called: version=%d, dirfd=%d, pathname=%s, flags=%d", version, dirfd, pathname, flags);
 
-    char *reworked_path = apply_rules_fdless("__fxstatat", pathname, op_mask, false);
+    char *reworked_path = apply_rules_fdless_at("__fxstatat", dirfd, pathname, op_mask, false);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real___fxstatat(version, dirfd, reworked_path, statbuf, flags);
+    int ret = real___fxstatat(version, (reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, statbuf, flags);
 
     LDFL_LOG_ERR(ret == 0, "real___fxstatat failed: version=%d, dirfd=%d, pathname=%s, flags=%d, errno=%d (%s)",
                  version, dirfd, pathname, flags, errno, strerror(errno));
@@ -1945,7 +2033,10 @@ int mkdir(const char *pathname, mode_t mode) {
 
     ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
     const ldfl_rule_t *applied_rule  = NULL;
-    char              *reworked_path = apply_rules("mkdir", pathname, op_mask, true, &action, NULL, &applied_rule);
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
+    char              *reworked_path = apply_rules("mkdir", pathname, match_abs, op_mask, true, &action, NULL, &applied_rule);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -1977,7 +2068,10 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode) {
 
     ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
     const ldfl_rule_t *applied_rule  = NULL;
-    char              *reworked_path = apply_rules("mkdirat", pathname, op_mask, true, &action, NULL, &applied_rule);
+    char              *abs_path = ldfl_abspath(dirfd, pathname);
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
+    char              *reworked_path = apply_rules("mkdirat", pathname, match_abs, op_mask, true, &action, NULL, &applied_rule);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {
@@ -1988,7 +2082,7 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode) {
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_mkdirat(dirfd, reworked_path, mode);
+    int ret = real_mkdirat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, mode);
     if (ret == 0 && ldfl_rule_is_perm(applied_rule)) {
         ldfl_apply_perm(applied_rule, reworked_path);
     }
@@ -2117,16 +2211,18 @@ int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
     LDFL_LOG_CALL("linkat called: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s, flags=%d", olddirfd, oldpath,
                   newdirfd, newpath, flags);
 
-    char *reworked_oldpath = apply_rules_fdless("linkat", oldpath, op_mask, true);
+    char *reworked_oldpath = apply_rules_fdless_at("linkat", olddirfd, oldpath, op_mask, true);
     if (reworked_oldpath == NULL) {
         return -1; // errno set by the rule engine
     }
-    char *reworked_newpath = apply_rules_fdless("linkat", newpath, op_mask, true);
+    char *reworked_newpath = apply_rules_fdless_at("linkat", newdirfd, newpath, op_mask, true);
     if (reworked_newpath == NULL) {
         free(reworked_oldpath);
         return -1;
     }
-    int ret = real_linkat(olddirfd, reworked_oldpath, newdirfd, reworked_newpath, flags);
+    int call_olddirfd = (reworked_oldpath[0] == '/') ? AT_FDCWD : olddirfd;
+    int call_newdirfd = (reworked_newpath[0] == '/') ? AT_FDCWD : newdirfd;
+    int ret = real_linkat(call_olddirfd, reworked_oldpath, call_newdirfd, reworked_newpath, flags);
 
     LDFL_LOG_ERR(ret == 0,
                  "real_linkat failed: olddirfd=%d, oldpath=%s, newdirfd=%d, newpath=%s, flags=%d, "
@@ -2185,11 +2281,11 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
 
     LDFL_LOG_CALL("faccessat called: dirfd=%d, pathname=%s, mode=%d, flags=%d", dirfd, pathname, mode, flags);
 
-    char *reworked_path = apply_rules_fdless("faccessat", pathname, op_mask, false);
+    char *reworked_path = apply_rules_fdless_at("faccessat", dirfd, pathname, op_mask, false);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_faccessat(dirfd, reworked_path, mode, flags);
+    int ret = real_faccessat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, mode, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_faccessat failed: dirfd=%d, pathname=%s, mode=%d, flags=%d, errno=%d (%s)", dirfd,
                  reworked_path, mode, flags, errno, strerror(errno));
@@ -2283,11 +2379,11 @@ int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags) {
 
     LDFL_LOG_CALL("fchmodat called: dirfd=%d, pathname=%s, mode=%o, flags=%d", dirfd, pathname, mode, flags);
 
-    char *reworked_path = apply_rules_fdless("fchmodat", pathname, op_mask, true);
+    char *reworked_path = apply_rules_fdless_at("fchmodat", dirfd, pathname, op_mask, true);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_fchmodat(dirfd, reworked_path, mode, flags);
+    int ret = real_fchmodat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, mode, flags);
 
     LDFL_LOG_ERR(ret == 0, "real_fchmodat failed: dirfd=%d, pathname=%s, mode=%d, flags=%d, errno=%d (%s)", dirfd,
                  reworked_path, mode, flags, errno, strerror(errno));
@@ -2307,7 +2403,7 @@ int symlinkat(const char *target, int newdirfd, const char *linkpathname) {
     if (reworked_target == NULL) {
         return -1; // errno set by the rule engine
     }
-    char *reworked_linkpathname = apply_rules_fdless("symlinkat", linkpathname, op_mask, true);
+    char *reworked_linkpathname = apply_rules_fdless_at("symlinkat", newdirfd, linkpathname, op_mask, true);
     if (reworked_linkpathname == NULL) {
         free(reworked_target);
         return -1;
@@ -2349,11 +2445,11 @@ int mkfifoat(int dirfd, const char *pathname, mode_t mode) {
 
     LDFL_LOG_CALL("mkfifoat called: dirfd=%d, pathname=%s, mode=%o", dirfd, pathname, mode);
 
-    char *reworked_path = apply_rules_fdless("mkfifoat", pathname, op_mask, true);
+    char *reworked_path = apply_rules_fdless_at("mkfifoat", dirfd, pathname, op_mask, true);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_mkfifoat(dirfd, reworked_path, mode);
+    int ret = real_mkfifoat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, mode);
 
     LDFL_LOG_ERR(ret == 0, "real_mkfifoat failed: dirfd=%d, pathname=%s, mode=%d, errno=%d (%s)", dirfd, reworked_path,
                  mode, errno, strerror(errno));
@@ -2369,11 +2465,11 @@ int mknodat(int dirfd, const char *pathname, mode_t mode, dev_t dev) {
 
     LDFL_LOG_CALL("mknodat called: dirfd=%d, pathname=%s, mode=%o, dev=%lu", dirfd, pathname, mode, (unsigned long)dev);
 
-    char *reworked_path = apply_rules_fdless("mknodat", pathname, op_mask, true);
+    char *reworked_path = apply_rules_fdless_at("mknodat", dirfd, pathname, op_mask, true);
     if (reworked_path == NULL) {
         return -1; // errno set by the rule engine
     }
-    int ret = real_mknodat(dirfd, reworked_path, mode, dev);
+    int ret = real_mknodat((reworked_path[0]=='/')?AT_FDCWD:dirfd, reworked_path, mode, dev);
 
     LDFL_LOG_ERR(ret == 0, "real_mknodat failed: dirfd=%d, pathname=%s, mode=%d, dev=%ld, errno=%d (%s)", dirfd,
                  reworked_path, mode, dev, errno, strerror(errno));
@@ -2432,7 +2528,10 @@ int creat(const char *pathname, mode_t mode) {
     ldfl_rule_action_t action        = LDFL_RULE_ACT_NONE;
     int                mem_fd        = -1;
     const ldfl_rule_t *applied_rule  = NULL;
-    char              *reworked_path = apply_rules("creat", pathname, op_mask, true, &action, &mem_fd, &applied_rule);
+    char              *abs_path = (pathname && pathname[0] != '/') ? ldfl_abspath(AT_FDCWD, pathname) : NULL;
+    const char        *match_abs = abs_path ? abs_path : ((pathname && pathname[0] == '/') ? pathname : NULL);
+    char              *reworked_path = apply_rules("creat", pathname, match_abs, op_mask, true, &action, &mem_fd, &applied_rule);
+    free(abs_path);
     if (action == LDFL_RULE_ACT_DENY || action == LDFL_RULE_ACT_FAIL) {
         free(reworked_path);
         if (errno == 0) {

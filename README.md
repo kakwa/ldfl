@@ -105,7 +105,7 @@ This will install:
 
 ### Wrapper Usage
 
-1. Create a configuration file (e.g., `config.json`) with your rule rules:
+1. Create a configuration file (e.g., `config.json`) with your rules:
 ```bash
 ldfl-cli -c config.json -- your-application [args...]
 ```
