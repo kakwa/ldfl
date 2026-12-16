@@ -584,7 +584,9 @@ bool ldfl_find_matching_rules(const char *call, const char *pathname, const char
 }
 
 // Forward decl: used by ldfl_dirfd_path() before wrapper pointers are defined.
+#ifndef LDLF_UTILS_TESTING
 extern ssize_t (*real_readlink)(const char *restrict pathname, char *restrict buf, size_t bufsiz);
+#endif
 
 // Resolve a dirfd to a directory path. Returns an allocated string or NULL.
 static char *ldfl_dirfd_path(int dirfd) {
@@ -611,8 +613,12 @@ static char *ldfl_dirfd_path(int dirfd) {
     sprintf(fd_path, "/proc/self/fd/%d", dirfd);
     // Use the real readlink to avoid re-entering rule evaluation (and to work even
     // when /proc is denied by rules).
+#ifdef LDLF_UTILS_TESTING
+    ssize_t len = readlink(fd_path, dir_path, sizeof(dir_path) - 1);
+#else
     ssize_t len = real_readlink ? real_readlink(fd_path, dir_path, sizeof(dir_path) - 1)
                                 : readlink(fd_path, dir_path, sizeof(dir_path) - 1);
+#endif
     if (len == -1) {
         return NULL;
     }
@@ -670,10 +676,14 @@ char *ldfl_fullpath(int dirfd, const char *pathname) {
         resolved_path = realpath(combined_path, NULL);
         if (!resolved_path) {
             // Fall back to the lexical absolute path when the target does not exist yet.
+            // Keep real errors (e.g. ENAMETOOLONG, EACCES) as failures.
             int saved_errno = errno;
-            (void)saved_errno;
-            resolved_path = combined_path;
-            combined_path = NULL;
+            if (saved_errno == ENOENT || saved_errno == ENOTDIR) {
+                resolved_path = combined_path;
+                combined_path = NULL;
+            } else {
+                errno = saved_errno;
+            }
         }
         free(combined_path);
     }
