@@ -23,14 +23,19 @@ static int teardown(void) {
 
 // Test cases
 void test_json_to_operation(void) {
+    // Operation names accepted by the parser (see README).
     CU_ASSERT_EQUAL(json_to_operation("noop"), LDFL_OP_NOOP);
-    CU_ASSERT_EQUAL(json_to_operation("map"), LDFL_OP_PATH_REDIR);
-    CU_ASSERT_EQUAL(json_to_operation("exec_map"), LDFL_OP_EXEC_REDIR);
+    CU_ASSERT_EQUAL(json_to_operation("path_redir"), LDFL_OP_PATH_REDIR);
+    CU_ASSERT_EQUAL(json_to_operation("exec_redir"), LDFL_OP_EXEC_REDIR);
     CU_ASSERT_EQUAL(json_to_operation("mem_open"), LDFL_OP_MEM_OPEN);
-    CU_ASSERT_EQUAL(json_to_operation("static"), LDFL_OP_MEM_DATA);
+    CU_ASSERT_EQUAL(json_to_operation("mem_data"), LDFL_OP_MEM_DATA);
     CU_ASSERT_EQUAL(json_to_operation("perm"), LDFL_OP_PERM);
     CU_ASSERT_EQUAL(json_to_operation("deny"), LDFL_OP_DENY);
     CU_ASSERT_EQUAL(json_to_operation("ro"), LDFL_OP_RO);
+    // Legacy names are no longer accepted.
+    CU_ASSERT_EQUAL(json_to_operation("map"), LDFL_OP_END);
+    CU_ASSERT_EQUAL(json_to_operation("exec_map"), LDFL_OP_END);
+    CU_ASSERT_EQUAL(json_to_operation("static"), LDFL_OP_END);
     CU_ASSERT_EQUAL(json_to_operation("invalid"), LDFL_OP_END);
 }
 
@@ -82,7 +87,7 @@ void test_parse_valid_config(void) {
                               "    {\n"
                               "      \"name\": \"test_rule\",\n"
                               "      \"search_pattern\": \"test.*\",\n"
-                              "      \"operation\": \"map\",\n"
+                              "      \"operation\": \"path_redir\",\n"
                               "      \"target\": \"/test/target\",\n"
                               "      \"path_transform\": \"absolute\"\n"
                               "    }\n"
@@ -170,5 +175,5 @@ int main() {
     CU_basic_set_mode(CU_BRM_VERBOSE);
     CU_basic_run_tests();
     CU_cleanup_registry();
-    return CU_get_error();
+    return CU_get_number_of_failures();
 }

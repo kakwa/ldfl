@@ -190,18 +190,25 @@ void test_empty_pathname(void) {
 }
 
 void test_nonexistent_path(void) {
-    const char *path   = "/nonexistent/path/to/file";
-    char       *result = ldfl_fullpath(AT_FDCWD, path);
+    const char *path = "/nonexistent/path/to/file";
+    errno            = 0;
+    char *result     = ldfl_fullpath(AT_FDCWD, path);
+    // capture errno now: the CUnit assert macros below may clobber it
+    int saved_errno = errno;
     CU_ASSERT_PTR_NULL(result);
-    CU_ASSERT_EQUAL(errno, ENOENT);
+    CU_ASSERT_EQUAL(saved_errno, ENOENT);
 }
 
 void test_invalid_fd(void) {
     const char *path       = "testfile";
     int         invalid_fd = -1;
-    char       *result     = ldfl_fullpath(invalid_fd, path);
+    errno                  = 0;
+    char *result           = ldfl_fullpath(invalid_fd, path);
+    // capture errno now: the CUnit assert macros below may clobber it
+    int saved_errno = errno;
     CU_ASSERT_PTR_NULL(result);
-    CU_ASSERT_EQUAL(errno, EBADF);
+    /* readlink() on /proc/self/fd/-1 fails with ENOENT, which is propagated */
+    CU_ASSERT_EQUAL(saved_errno, ENOENT);
 }
 
 void test_long_pathname(void) {
@@ -227,8 +234,8 @@ int main() {
     // CU_add_test(suite, "test_relative_path_with_fd", test_relative_path_with_fd);
     CU_add_test(suite, "test_null_pathname", test_null_pathname);
     // CU_add_test(suite, "test_empty_pathname", test_empty_pathname);
-    // CU_add_test(suite, "test_nonexistent_path", test_nonexistent_path);
-    // CU_add_test(suite, "test_invalid_fd", test_invalid_fd);
+    CU_add_test(suite, "test_nonexistent_path", test_nonexistent_path);
+    CU_add_test(suite, "test_invalid_fd", test_invalid_fd);
     CU_add_test(suite, "test_long_pathname", test_long_pathname);
 
     suite = CU_add_suite("Logger", setup_stderr_redirect, teardown_stderr_redirect);

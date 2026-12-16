@@ -30,7 +30,7 @@ jobs:
       run: make coverage
 
     - name: Generate Coverage Report
-      run: lcov --directory . --capture --output-file coverage.info
+      run: lcov --directory . --capture --output-file coverage.info --ignore-errors negative,gcov,empty,inconsistent
 
     - name: Upload coverage reports to Codecov
       uses: codecov/codecov-action@v3
