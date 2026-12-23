@@ -1,15 +1,8 @@
 {
   "settings": {
-    "log_level": "debug",
+    "log_level": "err",
     "logger": "stderr",
-    "log_mask": [
-      "rule_search",
-      "rule_apply",
-      "rule_found",
-      "fn_call",
-      "init",
-      "fn_call_err"
-    ]
+    "log_mask": []
   },
   "rules": [
     {

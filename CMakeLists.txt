@@ -114,6 +114,13 @@ if(BUILD_TESTS)
       create_test(${test_source})
     endforeach()
 
+    # tests-exec loads its JSON config by path: pass an absolute one so the
+    # test works from any working directory (ctest runs from the build tree).
+    if(TARGET ldfl-test-exec)
+      target_compile_definitions(ldfl-test-exec PRIVATE
+                                 LDLF_EXEC_TEST_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/tests/exec-config.json")
+    endif()
+
     if(COVERAGE)
       set(CMAKE_BUILD_TYPE Debug)
       set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fprofile-arcs -ftest-coverage")

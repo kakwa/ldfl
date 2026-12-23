@@ -45,7 +45,7 @@ static struct argp_option options[] = {
     {0}};
 
 /* A description of the arguments we accept. */
-static char args_doc[] = "-c CONFIG_FILE -- COMMAND [ARGS...]";
+static char args_doc[] = "-c CONFIG_FILE [OPTIONS] -- COMMAND [ARGS...]";
 
 struct arguments {
     char  *config_file;

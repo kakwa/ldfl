@@ -1,0 +1,151 @@
+{
+  "settings": {
+    "log_mask": [
+      "rule_found",
+      "fn_call",
+      "init",
+      "rule_apply",
+      "rule_search",
+      "fn_call_err"
+    ],
+    "log_level": "warning",
+    "logger": "syslog"
+  },
+  "rules": [
+    {
+      "name": "allow proc filesystem",
+      "search_pattern": "^/proc(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow sysfs (incl. cgroup)",
+      "search_pattern": "^/sys(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow device nodes",
+      "search_pattern": "^/dev(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow system binaries, libraries, and runtime dirs",
+      "search_pattern": "^/etc.*",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow opencode lock dir (real path; avoids Bun raw-syscall split-brain)",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.local/state/opencode/locks(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "redir opencode share to sandbox",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.local/share/opencode(/.*)?$",
+      "operation": "path_redir",
+      "target": "$1/.opencode/share$2",
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "redir opencode cache to sandbox",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.cache/opencode(/.*)?$",
+      "operation": "path_redir",
+      "target": "$1/.opencode/cache$2",
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "redir opencode config to sandbox",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.config/opencode(/.*)?$",
+      "operation": "path_redir",
+      "target": "$1/.opencode/config$2",
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "redir opencode state to sandbox",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.local/state/opencode(/.*)?$",
+      "operation": "path_redir",
+      "target": "$1/.opencode/state$2",
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "redir opencode tmp to sandbox",
+      "search_pattern": "^/tmp/opencode(/.*)?$",
+      "operation": "path_redir",
+      "target": "/tmp/opencode-sandbox$1",
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow tmp",
+      "search_pattern": "^/tmp(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow opencode sandbox dir",
+      "search_pattern": "^(/home/[a-zA-Z0-9_\\-]*)/\\.opencode(/.*)?$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow this ldfl config file",
+      "search_pattern": ".*sandbox-from-syslog\\.json$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "allow home directories (project access; opencode state redirected above)",
+      "search_pattern": "^(/home|/home/[a-zA-Z0-9_\\-]*(/.*)?)$",
+      "operation": "noop",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    },
+    {
+      "name": "default deny",
+      "search_pattern": ".*",
+      "operation": "deny",
+      "target": null,
+      "path_transform": "absolute",
+      "extra_options": null,
+      "final": true
+    }
+  ]
+}

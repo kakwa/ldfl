@@ -17,26 +17,55 @@
 
 #include "../lib/ldfl.c"
 
-#define EXEC_TEST_CONFIG "./tests/exec-config.json"
+/* The config path is injected at compile time as an absolute path (see
+ * CMakeLists.txt): ctest runs the test binaries from the build tree, so a
+ * relative path would not resolve and the config would silently fail to load.
+ * Fallback for manual builds run from the source tree. */
+#ifndef LDLF_EXEC_TEST_CONFIG
+#define LDLF_EXEC_TEST_CONFIG "./tests/exec-config.json"
+#endif
+
+/* The mocked exec* family records what it was asked to run, so the wrappers
+ * can be asserted on without actually replacing the test process. The path is
+ * copied: the wrappers free their reworked path right after the call. */
+#define MOCKED_EXEC_PATH_MAX 256
+static char mocked_exec_path[MOCKED_EXEC_PATH_MAX];
+static int  mocked_exec_calls;
+
+static void reset_exec_mocks(void) {
+    mocked_exec_path[0] = '\0';
+    mocked_exec_calls   = 0;
+}
+
+static void record_exec_path(const char *path) {
+    snprintf(mocked_exec_path, sizeof(mocked_exec_path), "%s", path ? path : "(null)");
+    mocked_exec_calls++;
+}
 
 int mock_execve(const char *pathname, char *const argv[], char *const envp[]) {
-    printf("mock_execp: %s\n", pathname);
+    (void)argv;
+    (void)envp;
+    record_exec_path(pathname);
     return 0;
 }
 int mock_execl(const char *pathname, const char *arg, ...) {
-    printf("mock_execl: %s\n", pathname);
+    (void)arg;
+    record_exec_path(pathname);
     return 0;
 }
 int mock_execlp(const char *file, const char *arg, ...) {
-    printf("mock_execlp: %s\n", file);
+    (void)arg;
+    record_exec_path(file);
     return 0;
 }
 int mock_execv(const char *pathname, char *const argv[]) {
-    printf("mock_execv: %s\n", pathname);
+    (void)argv;
+    record_exec_path(pathname);
     return 0;
 }
 int mock_execvp(const char *file, char *const argv[]) {
-    printf("mock_execvp: %s\n", file);
+    (void)argv;
+    record_exec_path(file);
     return 0;
 }
 
@@ -51,56 +80,85 @@ void init_mock_exec_functions() {
     return;
 }
 
-// Test execve function
+// Test execve function: "/bin/ls" matches the exec_redir rule -> "/bin/true".
 void test_execve(void) {
+    reset_exec_mocks();
     char *argv[] = {"/bin/ls", NULL};
     char *envp[] = {NULL};
-    execve("/bin/ls", argv, envp);
-    // TODO asserts
+    int   ret    = execve("/bin/ls", argv, envp);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "/bin/true");
+    /* argv[0] is temporarily swapped for the reworked path, then restored */
+    CU_ASSERT_STRING_EQUAL(argv[0], "/bin/ls");
 }
 
+// "/bin/echo" matches the deny rule: the call must fail with EACCES and the
+// real exec must never be reached.
 void test_execve_deny(void) {
+    reset_exec_mocks();
     char *argv[] = {"/bin/echo", NULL};
     char *envp[] = {NULL};
-    execve("/bin/echo", argv, envp);
-    // TODO asserts
+    errno        = 0;
+    int ret      = execve("/bin/echo", argv, envp);
+    CU_ASSERT_EQUAL(ret, -1);
+    CU_ASSERT_EQUAL(errno, EACCES);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 0);
+    CU_ASSERT_EQUAL(mocked_exec_path[0], '\0');
 }
 
+// "/bin/true" matches the noop rule: passed through unchanged.
 void test_execve_redir(void) {
+    reset_exec_mocks();
     char *argv[] = {"/bin/true", NULL};
     char *envp[] = {NULL};
-    execve("/bin/true", argv, envp);
-    // TODO asserts
+    int   ret    = execve("/bin/true", argv, envp);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "/bin/true");
 }
 
-// Test execl function
+// Test execl function: "/bin/ls" is redirected to "/bin/true".
 void test_execl(void) {
-    // Test redirect
-    execl("/bin/ls", "/bin/ls", NULL);
+    reset_exec_mocks();
+    int ret = execl("/bin/ls", "/bin/ls", NULL);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "/bin/true");
 }
 
-// Test execlp function
+// Test execlp function: "ls" matches no rule, passed through unchanged.
 void test_execlp(void) {
-    // Test redirect
-    execlp("ls", "ls", NULL);
+    reset_exec_mocks();
+    int ret = execlp("ls", "ls", NULL);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "ls");
 }
 
-// Test execv function
+// Test execv function: "/bin/ls" is redirected to "/bin/true".
 void test_execv(void) {
-    // Test redirect
+    reset_exec_mocks();
     char *argv[] = {"/bin/ls", NULL};
-    execv("/bin/ls", argv);
+    int   ret    = execv("/bin/ls", argv);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "/bin/true");
+    CU_ASSERT_STRING_EQUAL(argv[0], "/bin/ls");
 }
 
-// Test execvp function
+// Test execvp function: "ls" matches no rule, passed through unchanged.
 void test_execvp(void) {
-    // Test redirect
+    reset_exec_mocks();
     char *argv[] = {"ls", NULL};
-    execvp("ls", argv);
+    int   ret    = execvp("ls", argv);
+    CU_ASSERT_EQUAL(ret, 0);
+    CU_ASSERT_EQUAL(mocked_exec_calls, 1);
+    CU_ASSERT_STRING_EQUAL(mocked_exec_path, "ls");
 }
 
 int main(void) {
-    setenv("LDFL_CONFIG", EXEC_TEST_CONFIG, 1);
+    setenv("LDFL_CONFIG", LDLF_EXEC_TEST_CONFIG, 1);
     CU_initialize_registry();
     init_mock_exec_functions();
 
@@ -108,7 +166,7 @@ int main(void) {
     CU_pSuite pSuite = CU_add_suite("Exec Tests", NULL, NULL);
     CU_add_test(pSuite, "test of execve()", test_execve);
     CU_add_test(pSuite, "test of execve() (deny)", test_execve_deny);
-    CU_add_test(pSuite, "test of execve() (redir)", test_execve_redir);
+    CU_add_test(pSuite, "test of execve() (noop)", test_execve_redir);
     CU_add_test(pSuite, "test of execl()", test_execl);
     CU_add_test(pSuite, "test of execlp()", test_execlp);
     CU_add_test(pSuite, "test of execv()", test_execv);

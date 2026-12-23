@@ -8,7 +8,7 @@ ldfl_rule_t ldfl_rule[] = {
     { "static file",         ".*/static.bin",        LDFL_OP_MEM_DATA,   ldf_default_blob,    LDFL_PATH_ABS,  true, NULL                    },
     { "change data perm",    ".*/data/.*",           LDFL_OP_PERM,       NULL,                LDFL_PATH_ABS,  true, "kakwa:kakwa|0700|0600" },
     { "allow /dev",          "^/dev/.*",             LDFL_OP_NOOP,       NULL,                LDFL_PATH_ABS,  true, NULL                    },
-    { "default & deny",      ".*",                   LDFL_OP_DENY,       NULL,                LDFL_PATH_ABS,  true, NULL                    },
+    { "deny /denied",        "^/denied/.*",         LDFL_OP_DENY,       NULL,                LDFL_PATH_ABS, true, NULL                    },
     { NULL,                  NULL,                   LDFL_OP_END,        NULL,                LDFL_PATH_ABS,  true, NULL                    }  // keep this last value
 };
 
